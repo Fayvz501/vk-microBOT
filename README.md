@@ -1,42 +1,46 @@
 # VK Micro Habits Bot — «Мелкодел»
 
-Полноценный VK-бот для маленьких ежедневных дел: регистрация, ежедневная рассылка, кнопка «✅ Сделано!», streak, жизнь раз в неделю, статистика, лидерборд, уровни, монеты, ачивки, категории, сложность, вечерние напоминания и Render-деплой через GitHub.
+VK-бот для маленьких ежедневных дел: регистрация, ежедневная рассылка, кнопка «✅ Сделано!», streak, 1 жизнь в неделю, статистика, лидерборд, уровни, монеты, ачивки, категории, сложность, вечерние напоминания и деплой на Render через GitHub.
 
-## Что внутри
+## Что исправлено в этой сборке
 
-- VK Callback API endpoint: `POST /vk/callback`
-- Подтверждение сервера VK: событие `confirmation` возвращает `VK_CONFIRMATION_TOKEN`
-- Обработка входящих сообщений: `message_new`
-- Обработка inline callback-кнопок: `message_event`
-- Ежедневные задания по локальному времени пользователя
-- Вечернее напоминание, если задание не закрыто
-- «✅ Сделано!» редактирует исходное сообщение задания через `messages.edit`; если редактирование не удалось, бот отправит fallback-сообщение
-- Streak: серия дней подряд
-- 1 жизнь в неделю: первый пропуск за неделю спасает серию
-- Личный профиль: серия, лучший streak, выполнено всего, очки, монеты, уровень, жизни, ачивки
-- Лидерборд по текущей серии
-- Настройки: время, часовой пояс, категории, сложность
-- Ачивки и уровни
-- База заданий на разные категории
-- Render Blueprint: `render.yaml` создаёт web service + cron job + PostgreSQL
+- Убран платный Render Postgres из `render.yaml`, поэтому Blueprint больше не должен просить карту.
+- Убран Render cron service из бесплатного `render.yaml`, потому что cron — отдельный платный тип сервиса.
+- Убран `preDeployCommand`, который не работает на free tier.
+- Зафиксирован Python `3.11.9` через `.python-version`, `runtime.txt` и `PYTHON_VERSION`, чтобы Render не ставил Python 3.14 и не ломал `pydantic-core`.
+- Включён внутренний scheduler (`ENABLE_INTERNAL_SCHEDULER=true`) для рассылок внутри web-сервиса.
+- Добавлен ручной cron endpoint: `/cron/run?token=CRON_SECRET`, чтобы можно было подключить внешний бесплатный пингер.
+
+## Важное про бесплатный Render
+
+Бесплатный вариант в `render.yaml` использует SQLite-файл `bot.sqlite3` внутри web-сервиса. Это подходит для теста и запуска без карты. Для настоящего продакшена лучше подключить PostgreSQL: Render Postgres, Neon, Supabase или другой внешний Postgres и указать `DATABASE_URL`.
+
+На бесплатном Render web-сервис может засыпать, поэтому ежедневные рассылки могут приходить не идеально по минутам. Чтобы улучшить стабильность бесплатно, подключи внешний cron-пингер на URL:
+
+```text
+https://YOUR_RENDER_SERVICE.onrender.com/cron/run?token=YOUR_CRON_SECRET
+```
 
 ## Структура
 
 ```text
 app/
   main.py          # FastAPI app + VK webhook
-  bot_logic.py     # вся логика бота
+  bot_logic.py     # логика бота
   jobs.py          # ежедневные рассылки и напоминания
-  scheduler.py     # локальный scheduler для разработки/standalone
+  scheduler.py     # внутренний scheduler
   models.py        # SQLAlchemy модели
-  seed.py          # сидинг заданий и ачивок
-  content.py       # задания, тексты, категории
+  seed.py          # задания и ачивки
+  content.py       # тексты, задания, категории
   keyboards.py     # VK keyboard JSON
-  vk_client.py     # обёртка VK API
+  vk_client.py     # VK API wrapper
   cli.py           # init-db / run-due
-render.yaml        # Render Blueprint
+render.yaml        # бесплатный Render Blueprint
+render.production.yaml # платный вариант с Render Postgres + cron
 requirements.txt
 .env.example
+.python-version
+runtime.txt
 ```
 
 ## Локальный запуск
@@ -50,7 +54,7 @@ python -m app.cli init-db
 uvicorn app.main:app --host 0.0.0.0 --port 10000 --reload
 ```
 
-Для локального теста VK webhook нужен публичный HTTPS URL. Удобно использовать любой туннель, например ngrok/cloudflared, и указать в VK адрес:
+Для локального VK webhook нужен публичный HTTPS URL. Можно использовать ngrok/cloudflared и указать в VK:
 
 ```text
 https://YOUR_PUBLIC_URL/vk/callback
@@ -58,19 +62,19 @@ https://YOUR_PUBLIC_URL/vk/callback
 
 ## Переменные окружения
 
-Обязательные:
+Обязательные для работы VK-бота:
 
 ```env
 VK_GROUP_TOKEN=...
 VK_CONFIRMATION_TOKEN=...
 VK_SECRET=...
 VK_GROUP_ID=123456789
-DATABASE_URL=...
 ```
 
 Опциональные:
 
 ```env
+DATABASE_URL=sqlite:///./bot.sqlite3
 BOT_NAME=Мелкодел
 VK_API_VERSION=5.199
 DEFAULT_TIMEZONE=Europe/Moscow
@@ -80,57 +84,69 @@ ENABLE_INTERNAL_SCHEDULER=true
 ADMIN_TOKEN=...
 CRON_SECRET=...
 PUBLIC_BASE_URL=https://your-service.onrender.com
+PYTHON_VERSION=3.11.9
 ```
 
-## Настройка VK
+## Где взять VK-переменные
 
-1. Создай/открой сообщество VK.
-2. Включи сообщения сообщества.
-3. В разделе управления сообществом открой API / Callback API.
-4. Добавь сервер:
-   - URL: `https://YOUR_RENDER_SERVICE.onrender.com/vk/callback`
-   - Secret key: значение из `VK_SECRET`
-   - API version: `5.199` или актуальную версию, которую используешь в `VK_API_VERSION`
-5. Скопируй confirmation-строку в `VK_CONFIRMATION_TOKEN`.
-6. Включи типы событий:
-   - `message_new`
-   - `message_event`
-7. Создай ключ доступа сообщества с правами на сообщения и вставь его в `VK_GROUP_TOKEN`.
+### `VK_GROUP_TOKEN`
 
-## Деплой на Render через GitHub
+VK → твоё сообщество → Управление → Работа с API → Ключи доступа → Создать ключ. Нужны права на сообщения.
 
-1. Создай GitHub-репозиторий и загрузи туда весь проект.
-2. В Render выбери **New → Blueprint** и укажи репозиторий.
-3. Render прочитает `render.yaml` и создаст:
-   - web service `vk-micro-habits-bot`
-   - cron job `vk-micro-habits-bot-cron`
-   - PostgreSQL `vk-micro-habits-db`
-4. При создании Render попросит значения для `sync: false` переменных:
+### `VK_CONFIRMATION_TOKEN`
+
+VK → Управление → Работа с API → Callback API → строка подтверждения сервера. Её VK показывает при добавлении сервера.
+
+### `VK_SECRET`
+
+Придумываешь сам и вставляешь одинаково в Render и в VK Callback API.
+
+Пример:
+
+```text
+vkbot_7fK92mQpL4xZs18TnR6yAaD3wE9hBc
+```
+
+### `VK_GROUP_ID`
+
+Если ссылка сообщества выглядит так:
+
+```text
+vk.com/club123456789
+```
+
+то:
+
+```env
+VK_GROUP_ID=123456789
+```
+
+## Деплой на Render через GitHub, бесплатно
+
+1. Залей проект в GitHub.
+2. В Render выбери **New → Blueprint**.
+3. Выбери репозиторий.
+4. Render прочитает `render.yaml` и создаст только бесплатный web service.
+5. Вставь обязательные env-переменные:
    - `VK_GROUP_TOKEN`
    - `VK_CONFIRMATION_TOKEN`
    - `VK_SECRET`
    - `VK_GROUP_ID`
-5. После деплоя возьми URL web service и добавь в VK Callback API:
+6. После деплоя возьми адрес сервиса, например:
 
 ```text
-https://YOUR_RENDER_SERVICE.onrender.com/vk/callback
+https://vk-micro-habits-bot.onrender.com
 ```
 
-## Важное про cron и scheduler
+7. В VK Callback API укажи URL:
 
-В `render.yaml` web service запускается с:
-
-```env
-ENABLE_INTERNAL_SCHEDULER=false
+```text
+https://vk-micro-habits-bot.onrender.com/vk/callback
 ```
 
-Потому что ежедневные рассылки делает отдельный Render cron job каждые 5 минут:
-
-```yaml
-schedule: "*/5 * * * *"
-```
-
-Это надёжнее, чем держать рассылку только внутри web-процесса. Локально можно поставить `ENABLE_INTERNAL_SCHEDULER=true`.
+8. Включи события:
+   - `message_new`
+   - `message_event`
 
 ## Проверка после деплоя
 
@@ -146,41 +162,55 @@ https://YOUR_RENDER_SERVICE.onrender.com/healthz
 {"status":"ok"}
 ```
 
-Админ-статистика:
+Потом напиши в сообщения группы:
 
 ```text
-https://YOUR_RENDER_SERVICE.onrender.com/admin/stats?token=YOUR_ADMIN_TOKEN
+начать
 ```
 
-Ручной запуск рассылки:
+## Ручной/внешний запуск рассылок
+
+Через POST с header:
 
 ```bash
 curl -X POST https://YOUR_RENDER_SERVICE.onrender.com/internal/run-due \
   -H "X-Cron-Secret: YOUR_CRON_SECRET"
 ```
 
+Или через GET, удобно для внешних cron-сервисов:
+
+```text
+https://YOUR_RENDER_SERVICE.onrender.com/cron/run?token=YOUR_CRON_SECRET
+```
+
+`YOUR_CRON_SECRET` можно посмотреть или задать в Render → Environment.
+
+## Админ-статистика
+
+```text
+https://YOUR_RENDER_SERVICE.onrender.com/admin/stats?token=YOUR_ADMIN_TOKEN
+```
+
 ## Команды пользователя в VK
 
-- `начать`
-- `статистика`
-- `лидерборд`
-- `задание`
-- `настройки`
-- `неделя`
-- `помощь`
-- `сделано`
-- можно написать время, например `08:30`
+```text
+начать
+статистика
+лидерборд
+задание
+настройки
+неделя
+помощь
+сделано
+08:30
+```
+
+## Продакшен-вариант
+
+В проекте есть `render.production.yaml`. Он оставлен как пример для нормального продакшена с PostgreSQL и cron job. Для бесплатного запуска его использовать не надо.
 
 ## Тесты
 
 ```bash
 pytest -q
 ```
-
-## Что можно докрутить дальше
-
-- отдельная админка для добавления заданий без деплоя
-- реферальные ссылки и «челлендж с другом»
-- недельный leaderboard
-- платные/донатные косметические бейджи
-- экспорт статистики в CSV
