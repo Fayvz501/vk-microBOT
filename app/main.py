@@ -25,6 +25,12 @@ async def lifespan(app: FastAPI):
     init_db()
     with session_scope() as session:
         seed_content(session)
+    # На бесплатном Render web-сервис может засыпать. При каждом старте сразу
+    # проверяем просроченные рассылки, а дальше работает внутренний scheduler.
+    try:
+        run_due_notifications()
+    except Exception:
+        logger.exception("Initial due notification check failed")
     start_scheduler()
     try:
         yield
@@ -32,7 +38,7 @@ async def lifespan(app: FastAPI):
         stop_scheduler()
 
 
-app = FastAPI(title="VK Micro Habits Bot", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="VK Micro Habits Bot", version="1.1.0", lifespan=lifespan)
 
 
 @app.get("/healthz")
@@ -81,10 +87,34 @@ async def vk_callback(request: Request) -> PlainTextResponse:
     return PlainTextResponse("ok")
 
 
-@app.post("/internal/run-due")
-def run_due(x_cron_secret: str | None = Header(default=None, alias="X-Cron-Secret")) -> JSONResponse:
-    if settings.cron_secret and x_cron_secret != settings.cron_secret:
+def _check_cron_access(header_secret: str | None = None, token: str | None = None) -> None:
+    # Если CRON_SECRET не задан, endpoint можно дергать без токена. На Render он
+    # генерируется автоматически, поэтому в обычном деплое защита включена.
+    if settings.cron_secret and header_secret != settings.cron_secret and token != settings.cron_secret:
         raise HTTPException(status_code=403, detail="Invalid cron secret")
+
+
+@app.post("/internal/run-due")
+def run_due_post(x_cron_secret: str | None = Header(default=None, alias="X-Cron-Secret")) -> JSONResponse:
+    _check_cron_access(header_secret=x_cron_secret)
+    result = run_due_notifications()
+    return JSONResponse(result)
+
+
+@app.get("/internal/run-due")
+def run_due_get(token: str | None = None) -> JSONResponse:
+    _check_cron_access(token=token)
+    result = run_due_notifications()
+    return JSONResponse(result)
+
+
+@app.get("/cron/run")
+def cron_run(token: str | None = None) -> JSONResponse:
+    """Удобный URL для внешних бесплатных cron-сервисов.
+
+    Пример: https://your-app.onrender.com/cron/run?token=CRON_SECRET
+    """
+    _check_cron_access(token=token)
     result = run_due_notifications()
     return JSONResponse(result)
 

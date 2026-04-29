@@ -45,7 +45,8 @@ def main_keyboard() -> str:
         [
             [text_button("📊 Моя статистика", "primary"), text_button("🏆 Лидерборд", "primary")],
             [text_button("🎲 Задание сейчас", "positive"), text_button("🔥 Неделя", "secondary")],
-            [text_button("⚙️ Настройки", "secondary"), text_button("❓ Помощь", "secondary")],
+            [text_button("🤖 AI-тренер", "secondary"), text_button("⚙️ Настройки", "secondary")],
+            [text_button("❓ Помощь", "secondary")],
         ],
         inline=False,
         one_time=False,
