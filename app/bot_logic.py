@@ -37,6 +37,7 @@ from app.utils import (
     weekly_theme,
 )
 from app.vk_client import VKApiError, SentMessage, vk
+from app import ai_client
 
 logger = logging.getLogger(__name__)
 
@@ -102,9 +103,10 @@ def help_text() -> str:
         f"{settings.bot_name}: как это работает\n\n"
         "• Каждый день приходит маленькое задание.\n"
         "• Нажимаешь «✅ Сделано!» — получаешь очки, монеты, серию и шанс на ачивку.\n"
+        "• После каждого выполнения AI-тренер даёт персональный отзыв.\n"
         "• Если день пропущен, бот тратит 1 жизнь в неделю. Если жизни нет — серия обнуляется.\n"
         "• В настройках можно менять время, часовой пояс, категории и сложность.\n\n"
-        "Команды: «статистика», «лидерборд», «настройки», «задание», «неделя», «помощь»."
+        "Команды: «статистика», «лидерборд», «настройки», «задание», «неделя», «🤖 AI-тренер», «помощь»."
     )
 
 
@@ -175,6 +177,10 @@ def handle_message_new(session: Session, message: dict[str, Any]) -> None:
 
     if "задани" in lower or "дело" in lower or "🎲" in text:
         assign_today_task(session, user, reason="manual")
+        return
+
+    if "ai" in lower or "тренер" in lower or "совет" in lower or "🤖" in text:
+        send_ai_coach(session, user)
         return
 
     if lower in {"сделано", "готово", "выполнено", "+"} or "✅" in text:
@@ -529,8 +535,19 @@ def complete_assignment(session: Session, user: User, assignment: Assignment) ->
     new_achievements = award_achievements(session, user)
     session.flush()
 
-    reflection = random.choice(REFLECTIONS)
-    after_text = f"Вопрос дня: {reflection}"
+    # AI-персонализированный отклик после выполнения задания
+    if settings.ai_enabled and settings.deepseek_api_key:
+        from app.utils import load_categories
+        ai_text = ai_client.generate_completion_feedback(
+            user_name=user.nickname or "Герой",
+            task_text=assignment.task.text,
+            streak=user.current_streak,
+            level_title=title,
+        )
+    else:
+        ai_text = f"Вопрос дня: {random.choice(REFLECTIONS)}"
+
+    after_text = ai_text
     if new_achievements:
         badges = "\n".join(f"{a.emoji} {a.title} — {a.description}" for a in new_achievements)
         after_text = f"Новая ачивка!\n{badges}\n\n" + after_text
@@ -650,6 +667,34 @@ def send_leaderboard(session: Session, user: User) -> None:
         lines.append(f"{mark} {u.nickname or 'Герой'} — {u.current_streak} дн., всего {u.total_done}{you}")
     lines.append("\nРейтинг не показывает VK ID — только выбранные имена.")
     safe_send(user, "\n".join(lines), keyboard=main_keyboard())
+
+
+def send_ai_coach(session: Session, user: User) -> None:
+    """Send a personalised AI coaching tip to the user on demand."""
+    if not settings.ai_enabled or not settings.deepseek_api_key:
+        safe_send(
+            user,
+            "🤖 AI-тренер временно недоступен. Попробуй позже или обратись к администратору.",
+            keyboard=main_keyboard(),
+        )
+        return
+
+    level, _ct, _nt, level_title = level_for_points(user.points)
+    from app.utils import load_categories
+    categories = load_categories(user.categories_json)
+    difficulty = getattr(user, "difficulty_mode", "normal")
+
+    # Сообщаем пользователю, что генерируем совет
+    safe_send(user, "🤖 Генерирую персональный совет…", keyboard=main_keyboard())
+
+    tip = ai_client.generate_ai_coach(
+        user_name=user.nickname or "Герой",
+        categories=categories,
+        streak=user.current_streak,
+        level_title=level_title,
+        difficulty_mode=difficulty,
+    )
+    safe_send(user, f"🤖 AI-тренер:\n\n{tip}", keyboard=main_keyboard())
 
 
 def send_settings(user: User) -> None:
